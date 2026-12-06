@@ -652,11 +652,12 @@ containers (a database proxy sidecar, say) of the tracking server.
 - **No token, no admin account:** the commands run in-process with the database and artifact-store credentials the server
   already has. Nothing is sent over HTTP, and there is no MLflow credential to issue, store or rotate. Whoever can read the
   server's secrets could already do this.
-- **Workspaces:** with `config.data.MLFLOW_ENABLE_WORKSPACES: "true"`, every workspace is cleaned (`--all-workspaces`).
+- **Workspaces:** when the server has `MLFLOW_ENABLE_WORKSPACES=true`, every workspace is cleaned (`--all-workspaces`). The job reads it
+  at run time, wherever it is set: `config.data`, `env`, `secretRefs`, the external secret, or a mounted secret file.
 - **Failure:** the job fails when the cleanup or the sweep reports anything it could not delete; see the job's log (one JSON
   document per command). The sweep refuses to delete when the tracking store reads from a replica.
-- Needs an image with mlflow-oidc-auth 11.7.0 or later. The chart refuses to render otherwise: it reads the plugin version
-  from `image.tag` (`<mlflow>-<plugin>-<date>` or `<plugin>`), or from `appVersion` for any other tag.
+- Needs an image with mlflow-oidc-auth 11.7.0 or later. The chart refuses to render when `image.tag` names an older plugin
+  (`<mlflow>-<plugin>-<date>` or `<plugin>`); any other tag (`latest`, a mirror's own tag) is not judged.
 - The job's pods have their own labels, so the tracking server's Service never routes traffic to them.
 
 ## Image tags

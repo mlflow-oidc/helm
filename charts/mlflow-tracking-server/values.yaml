@@ -322,7 +322,8 @@ kubernetesAuth:
 # no longer exist (`mlflow-oidc-auth trash sweep-permissions --apply`). It runs in-process in the
 # same image with the tracking server's configuration and secrets: no HTTP call, no token, no admin
 # account. Use it instead of `mlflow gc`, which leaves this plugin's permission rows behind.
-# With MLFLOW_ENABLE_WORKSPACES "true" every workspace is cleaned. Needs mlflow-oidc-auth 11.7.0+.
+# When the server has MLFLOW_ENABLE_WORKSPACES=true (read at run time) every workspace is cleaned.
+# Needs mlflow-oidc-auth 11.7.0+.
 trashCleanup:
   enabled: false
   schedule: "0 3 * * *"
