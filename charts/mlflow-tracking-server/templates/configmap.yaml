@@ -1,9 +1,31 @@
 {{- template "common.configmap" (list . "application.env_configmap") -}}
 {{- define "application.env_configmap" -}}
+{{- $authProviders := include "application.authProviders" . }}
+{{- if $authProviders }}
+{{- range $key, $_ := (default (dict) .Values.config.data) }}
+{{- if eq (upper $key) "AUTH_PROVIDERS" }}
+{{- fail "Set either config.data.AUTH_PROVIDERS or authProviders / kubernetesAuth, not both" }}
+{{- end }}
+{{- end }}
+{{- /* env and secretRefs come after the ConfigMap in the pod and would silently replace the registry. */}}
+{{- range (default (list) .Values.env) }}
+{{- if eq (upper (toString .name)) "AUTH_PROVIDERS" }}
+{{- fail "AUTH_PROVIDERS in env would override authProviders / kubernetesAuth: set one or the other" }}
+{{- end }}
+{{- end }}
+{{- range $key, $_ := (default (dict) .Values.secretRefs) }}
+{{- if eq (upper $key) "AUTH_PROVIDERS" }}
+{{- fail "AUTH_PROVIDERS in secretRefs would override authProviders / kubernetesAuth: set one or the other" }}
+{{- end }}
+{{- end }}
+{{- end }}
 data:
   {{- with .Values.config.data }}
   {{- range $key, $value := . }}
   {{ $key | upper }}: {{ $value | quote }}
   {{- end }}
+  {{- end }}
+  {{- if $authProviders }}
+  AUTH_PROVIDERS: {{ $authProviders | quote }}
   {{- end }}
 {{- end -}}

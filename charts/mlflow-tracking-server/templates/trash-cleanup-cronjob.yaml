@@ -1,0 +1,108 @@
+{{- /*
+  Empties MLflow's trash on a schedule with the plugin's own cleanup, in-process: the same image,
+  configuration and secrets as the tracking server, no HTTP call and no token. Unlike `mlflow gc`,
+  it also removes the permission rows of the experiments it deletes, then sweeps any left by
+  earlier deletions. Needs mlflow-oidc-auth 11.7.0 or later (the `mlflow-oidc-auth` command).
+  --all-workspaces is always passed: with workspaces off it is the single unscoped cleanup, so the
+  plugin's own configuration (wherever MLFLOW_ENABLE_WORKSPACES comes from) decides the scope.
+*/ -}}
+{{- $tc := default (dict) .Values.trashCleanup -}}
+{{- if $tc.enabled }}
+{{- $secrets := default (dict) .Values.secrets -}}
+{{- $mountAsFiles := default (dict) $secrets.mountAsFiles -}}
+{{- $image := default (dict) .Values.image -}}
+{{- /* The mlflow-oidc-auth command exists from plugin 11.7.0. Only the chart's immutable tag form
+     (<mlflow>-<plugin>-<date>) names the plugin for sure; a bare X.Y.Z could be a mirror's MLflow version. */ -}}
+{{- $tag := toString (default (include "common.chart.appVersion" .) $image.tag) -}}
+{{- $pluginVersion := "" -}}
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+$" $tag }}
+{{- $pluginVersion = index (splitList "-" $tag) 1 -}}
+{{- end }}
+{{- /* Any other tag (a moving <plugin> tag, latest, a mirror's own tag) is not judged here. */ -}}
+{{- if and $pluginVersion (not (semverCompare ">=11.7.0" $pluginVersion)) }}
+{{- fail (printf "trashCleanup needs mlflow-oidc-auth 11.7.0 or later (the mlflow-oidc-auth command); the image tag %q carries plugin %s. Set image.tag to a newer build." $tag $pluginVersion) }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  {{- /* CronJob names are limited to 52 characters: shorten the release part, keep the suffix. */}}
+  name: {{ printf "%s-trash-cleanup" (include "common.fullname" . | trunc 38 | trimSuffix "-") }}
+  labels:
+    {{- include "common.labels.standard" . | nindent 4 }}
+spec:
+  schedule: {{ default "0 3 * * *" $tc.schedule | quote }}
+  {{- with $tc.timeZone }}
+  timeZone: {{ . | quote }}
+  {{- end }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ if hasKey $tc "successfulJobsHistoryLimit" }}{{ $tc.successfulJobsHistoryLimit }}{{ else }}3{{ end }}
+  failedJobsHistoryLimit: {{ if hasKey $tc "failedJobsHistoryLimit" }}{{ $tc.failedJobsHistoryLimit }}{{ else }}3{{ end }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ default 0 $tc.backoffLimit }}
+      activeDeadlineSeconds: {{ default 3600 $tc.activeDeadlineSeconds }}
+      template:
+        metadata:
+          {{- /* Not common.labels.standard: its name/instance pair is the Service and Deployment selector,
+               and this pod must never receive the tracking server's traffic. */}}
+          labels:
+            app.kubernetes.io/name: {{ printf "%s-trash-cleanup" (include "common.name" . | trunc 49 | trimSuffix "-") }}
+            app.kubernetes.io/instance: {{ printf "%s-trash-cleanup" (include "common.fullname" . | trunc 49 | trimSuffix "-") }}
+            app.kubernetes.io/part-of: {{ template "common.fullname" . }}
+            app.kubernetes.io/component: trash-cleanup
+            app.kubernetes.io/managed-by: {{ .Release.Service }}
+            app.kubernetes.io/version: {{ include "common.chart.appVersion" . | toString | quote }}
+            helm.sh/chart: {{ template "common.chartref" . }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ template "common.serviceAccountName" . }}
+          {{- include "common.security.context" . | nindent 10 }}
+          {{- if $image.pullSecretsEnabled }}
+          imagePullSecrets:
+            {{- range (default (list "docker-registry") $image.pullSecrets) }}
+            - name: {{ . }}
+            {{- end }}
+          {{- end }}
+          {{- with .Values.initContainers }}
+          {{- /* A native sidecar such as a database proxy runs alongside the job and stops with it. */}}
+          initContainers:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: trash-cleanup
+              image: "{{ include "application.image" . }}"
+              imagePullPolicy: {{ default "IfNotPresent" $image.pullPolicy }}
+              {{- include "common.security.containerContext" . | nindent 14 }}
+              command:
+                - sh
+                - -c
+                - |
+                  rc=0
+                  mlflow-oidc-auth trash cleanup --older-than {{ default "30d" $tc.olderThan | quote }} --all-workspaces || rc=$?
+                  {{- if not (and (hasKey $tc "sweepPermissions") (eq (toString $tc.sweepPermissions) "false")) }}
+                  mlflow-oidc-auth trash sweep-permissions --apply || { r=$?; [ "$rc" -eq 0 ] && rc=$r; }
+                  {{- end }}
+                  exit "$rc"
+              {{- include "application.envFrom" . | nindent 14 }}
+              {{- include "application.env" . | nindent 14 }}
+              {{- /* trashCleanup.resources, else exactly what the server container gets from the common
+                   library (its defaults included), so a quota that requires requests and limits admits the job. */}}
+              {{- if $tc.resources }}
+              resources:
+                {{- toYaml $tc.resources | nindent 16 }}
+              {{- else }}
+              {{- include "common.resources" . | nindent 14 }}
+              {{- end }}
+              {{- include "application.volumeMounts" . | nindent 14 }}
+          {{- if or (and $secrets.externalSecretName $mountAsFiles.enabled) .Values.volumes }}
+          volumes:
+            {{- if and $secrets.externalSecretName $mountAsFiles.enabled }}
+            - name: mlflow-secrets
+              secret:
+                secretName: {{ $secrets.externalSecretName }}
+            {{- end }}
+            {{- with .Values.volumes }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+{{- end }}

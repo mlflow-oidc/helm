@@ -18,6 +18,8 @@ Deploy MLflow Tracking Server with OIDC authentication using [mlflow-oidc-auth](
 - **Artifact Storage** - S3, Azure Blob, GCS support
 - **Health Endpoints** - Built-in liveness (`/health/live`) and readiness (`/health/ready`) probes
 - **Database Schema Upgrades** - Optional `mlflow db upgrade` init container before the server starts
+- **Kubernetes Service-Account Authentication** - Pods authenticate with their projected token; no stored MLflow credential
+- **Scheduled Trash Cleanup** - A CronJob that empties MLflow's trash and removes orphaned permission rows, instead of `mlflow gc`
 - **Init Containers and Native Sidecars** - e.g. a Cloud SQL Auth Proxy next to the server
 - **Restricted Pod Security** - Pod seccomp profile and container security context
 - **JWT Audience Validation** - Optional `aud` claim enforcement for production security
@@ -558,16 +560,122 @@ volumeMounts:
     mountPath: /mlflow-data    # MLFLOW_ARTIFACTS_DESTINATION
 ```
 
+## Kubernetes service-account authentication
+
+Pods in the cluster can authenticate to MLflow with their projected service-account token, so automation needs no
+stored MLflow credential: the kubelet issues and rotates the token, and nothing has to be copied into a Secret. The
+plugin validates the token itself (no TokenReview call). Details:
+[Kubernetes service accounts](https://github.com/mlflow-oidc/mlflow-oidc-auth/blob/main/docs/kubernetes-auth.md).
+
+```yaml
+serviceAccount:
+  create: true            # the issuer-discovery role is bound to this account (keys.mode inCluster)
+
+# kubernetesAuth adds a provider to AUTH_PROVIDERS, which replaces the one the flat OIDC_* settings define:
+# list your sign-in provider here. Id "default" keeps OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and existing identity bindings.
+authProviders:
+  - id: default
+    type: oidc
+    display_name: "Sign in with OIDC"
+    discovery_url: "https://idp.example.com/.well-known/openid-configuration"
+    issuer: "https://idp.example.com"
+    audience: "my-mlflow-client-id"
+
+kubernetesAuth:
+  enabled: true
+  audience: mlflow-api
+  issuer: "https://kubernetes.default.svc.cluster.local"   # kubectl get --raw /.well-known/openid-configuration | jq -r .issuer
+  namespaceAllowlist: [ml-training, ml-batch]
+```
+
+- **Who gets in:** a service account from a namespace on `namespaceAllowlist`. The list is checked on every request; a change to
+  it (or to `authProviders`) rolls the tracking server's pods, so removing a namespace revokes it once they restart. It becomes `<name>.<namespace>@serviceaccount.cluster.local`, in group
+  `k8s:<namespace>`, and is **never an administrator**. Grant permissions to the `k8s:<namespace>` group (or to the
+  account) in the MLflow permissions UI or API.
+- **Keys:** `keys.mode: inCluster` (default) fetches the cluster's signing keys with the tracking server's own token and
+  binds it `system:service-account-issuer-discovery` (`kubernetesAuth.rbac.create`). Use `inline` (paste
+  `kubectl get --raw /openid/v1/jwks`; you then own key rotation) or `discovery` (a managed cluster's public issuer
+  URL) when MLflow cannot reach the API server.
+- The chart refuses to render without `issuer`, `audience`, a non-empty `namespaceAllowlist`, or a sign-in provider in
+  `authProviders`.
+- `authProviders` is rendered into the ConfigMap, so the chart refuses secret fields in it (client secrets go in
+  `secretRefs` as `OIDC_CLIENT_SECRET_<PROVIDER_ID>`). It also refuses `AUTH_PROVIDERS` in `config.data`, `env` or
+  `secretRefs`. It can't see into `secrets.externalSecretName`, so keep an `AUTH_PROVIDERS` key out of that Secret:
+  it would silently replace the registry.
+
+A client pod requests a token for the same audience and hands it to the MLflow client, which sends
+`MLFLOW_TRACKING_TOKEN` as a bearer token. Re-read the file for runs longer than `expirationSeconds`:
+
+```yaml
+spec:
+  serviceAccountName: trainer           # in an allowed namespace
+  containers:
+    - name: train
+      image: my-training-image
+      env:
+        - name: MLFLOW_TRACKING_URI
+          value: http://mlflow-tracking-server.mlflow.svc:8080
+      command: ["sh", "-c", "MLFLOW_TRACKING_TOKEN=$(cat /var/run/secrets/mlflow/token) exec python train.py"]
+      volumeMounts:
+        - name: mlflow-token
+          mountPath: /var/run/secrets/mlflow
+          readOnly: true
+  volumes:
+    - name: mlflow-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              audience: mlflow-api       # kubernetesAuth.audience
+              expirationSeconds: 3600
+```
+
+Do not set `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD` in such a pod: the client then sends basic auth
+and ignores the token.
+
+## Scheduled trash cleanup
+
+MLflow's trash keeps deleted experiments and runs until something deletes them permanently. With this plugin, use the
+chart's CronJob instead of `mlflow gc`:
+
+```yaml
+trashCleanup:
+  enabled: true
+  schedule: "0 3 * * *"
+  olderThan: "30d"          # only what has been in the trash longer than this
+  sweepPermissions: true
+```
+
+Each run executes `mlflow-oidc-auth trash cleanup --older-than 30d` and then
+`mlflow-oidc-auth trash sweep-permissions --apply`. Both use the image, ConfigMap, secrets, secret files and init
+containers (a database proxy sidecar, say) of the tracking server.
+
+- **Why not `mlflow gc`:** it deletes from MLflow's database directly and leaves this plugin's permission rows behind.
+  On a store that reuses experiment ids (SQLite), such a row can attach to a new experiment. The plugin's cleanup removes
+  the rows of the experiments it deletes, and the sweep removes rows left by earlier deletions.
+- **No token, no admin account:** the commands run in-process with the database and artifact-store credentials the server
+  already has. Nothing is sent over HTTP, and there is no MLflow credential to issue, store or rotate. Whoever can read the
+  server's secrets could already do this.
+- **Workspaces:** with workspaces on, every workspace is cleaned. The job always passes `--all-workspaces` and the plugin's own
+  configuration decides, wherever `MLFLOW_ENABLE_WORKSPACES` comes from (`config.data`, `env`, a secret, a cloud secret store).
+- **Failure:** the job fails when the cleanup or the sweep reports anything it could not delete; see the job's log (one JSON
+  document per command). The sweep refuses to delete when the tracking store reads from a replica.
+- **Storage:** the job pod can run on any node, so the artifact destination must be an object store or a
+  ReadWriteMany volume; a ReadWriteOnce volume attached to the server's node is not supported.
+- Needs an image with mlflow-oidc-auth 11.7.0 or later. The chart refuses to render when `image.tag` names an older plugin
+  in the chart's own form (`<mlflow>-<plugin>-<date>`); any other tag (`<plugin>`, `latest`, a mirror's own tag) is not judged.
+- The job's pods have their own labels, so the tracking server's Service never routes traffic to them.
+
 ## Image tags
 
-The chart's `appVersion` is the mlflow-oidc-auth release it targets (currently `11.5.1`). Its default `image.tag` is one
+The chart's `appVersion` is the mlflow-oidc-auth release it targets (currently `11.7.0`). Its default `image.tag` is one
 immutable build of that release, `<mlflow>-<plugin>-<build date>`. The
 [image repository](https://github.com/mlflow-oidc/mlflow-tracking-server-docker) publishes every build under three tags:
 
 | Tag | Example | Moves? |
 |---|---|---|
-| MLflow, plugin and build date | `3.18.0-11.5.1-20261206` | Never. The chart's default. |
-| plugin version | `11.5.1` | Yes, to each rebuild of that release (a new MLflow, a refreshed base image). |
+| MLflow, plugin and build date | `3.18.0-11.7.0-20261206` | Never. The chart's default. |
+| plugin version | `11.7.0` | Yes, to each rebuild of that release (a new MLflow, a refreshed base image). |
 | `latest` | `latest` | Yes, to every build. Not recommended. |
 
 Because the default never moves, every node and every pod runs the same build. A moving tag would not give you that:
@@ -577,10 +685,12 @@ release arrives as a chart minor or major release. A scheduled workflow opens th
 
 ## Upgrading
 
-### 4.x to 5.0.0
+### 4.x to 5.1.0
 
-The default image moves from mlflow-oidc-auth 9.0.2 on MLflow 3.16.1 to mlflow-oidc-auth 11.5.1 on MLflow 3.18.0. The chart's
-templates and values are unchanged; what changes is the software they run.
+The default image moves from mlflow-oidc-auth 9.0.2 on MLflow 3.16.1 to mlflow-oidc-auth 11.7.0 on MLflow 3.18.0. The new
+values (`authProviders`, `kubernetesAuth`, `trashCleanup`, `configmap.checksumEnabled`) are off unless you set them, so
+existing templates and values render as before; what changes is the software they run. If you run `mlflow gc` from a
+CronJob of your own, switch to `trashCleanup`. (5.0.0 was not published.)
 
 - **Prompt access moves to prompt patterns (mlflow-oidc-auth 11.0).** MLflow prompt calls are authorized with *prompt*
   patterns instead of registered-model patterns. A user who reaches prompts only through a registered-model pattern loses
@@ -595,7 +705,7 @@ templates and values are unchanged; what changes is the software they run.
   image: a bare `postgresql://` URL with only psycopg2 installed needs `psycopg`, or the URL `postgresql+psycopg2://`.
 - Read the plugin's release notes from
   [10.0.0](https://github.com/mlflow-oidc/mlflow-oidc-auth/releases/tag/v10.0.0) to
-  [11.5.1](https://github.com/mlflow-oidc/mlflow-oidc-auth/releases/tag/v11.5.1) for the new, opt-in settings.
+  [11.7.0](https://github.com/mlflow-oidc/mlflow-oidc-auth/releases/tag/v11.7.0) for the new, opt-in settings.
 
 ### 4.0.x to 4.1.0
 

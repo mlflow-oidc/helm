@@ -13,8 +13,8 @@ image:
   # The immutable build this chart release ships: <mlflow>-<plugin>-<build date>. Its plugin part is
   # always the chart's appVersion. A new build (a new MLflow, a security rebuild) arrives as a chart
   # patch release, so every node and every pod runs the same image. The moving tag "<plugin>"
-  # (e.g. "11.5.1") also exists, but a node that has it cached keeps the old build.
-  tag: "3.18.0-11.5.1-20261206"
+  # (e.g. "11.7.0") also exists, but a node that has it cached keeps the old build.
+  tag: "3.18.0-11.7.0-20261206"
   pullPolicy: IfNotPresent
 
 # MLflow server startup arguments
@@ -260,6 +260,98 @@ serviceAccount:
     # azure.workload.identity/client-id: "00000000-0000-0000-0000-000000000000"
   # Custom service account name (defaults to release name)
   # name: ""
+
+# -----------------------------------------------------------------
+# ConfigMap rollout
+# -----------------------------------------------------------------
+# Pods read config.data through envFrom, which a ConfigMap change does not restart. Set true to
+# roll the pods whenever the rendered ConfigMap changes. (A change to authProviders or
+# kubernetesAuth always rolls them.)
+# configmap:
+#   checksumEnabled: true
+
+# -----------------------------------------------------------------
+# Identity provider registry (AUTH_PROVIDERS)
+# -----------------------------------------------------------------
+# Empty (default): the flat OIDC_* settings in config.data define the single "default" provider,
+# exactly as before. Set, it is rendered into AUTH_PROVIDERS as JSON and REPLACES that provider:
+# list your sign-in provider here, with id "default" for the one OIDC_* described, so it keeps
+# OIDC_CLIENT_ID / OIDC_CLIENT_SECRET and every existing identity binding. A registry entry needs
+# issuer, audience and discovery_url. Client secrets never go here: a provider other than
+# "default" reads OIDC_CLIENT_SECRET_<PROVIDER_ID> (use secretRefs); the chart refuses secret fields.
+# An AUTH_PROVIDERS key in secrets.externalSecretName would silently override this (the chart can't see
+# into that Secret): keep it out of the Secret. Field reference:
+# https://github.com/mlflow-oidc/mlflow-oidc-auth/blob/main/docs/configuration.md#provider-registry-fields
+# authProviders:
+#   - id: default
+#     type: oidc
+#     display_name: "Sign in with OIDC"
+#     discovery_url: "https://idp.example.com/.well-known/openid-configuration"
+#     issuer: "https://idp.example.com"
+#     audience: "my-mlflow-client-id"
+authProviders: []
+
+# -----------------------------------------------------------------
+# Kubernetes service-account authentication
+# -----------------------------------------------------------------
+# Lets pods authenticate with their projected service-account token (Authorization: Bearer), so
+# automation in the cluster needs no stored MLflow credential. Adds a "k8s" provider to
+# AUTH_PROVIDERS, so authProviders must also list your sign-in provider (see above). A service
+# account from an allowed namespace becomes <name>.<namespace>@serviceaccount.cluster.local in group
+# k8s:<namespace>, never an administrator. Grant permissions to that group. See the README.
+kubernetesAuth:
+  enabled: false
+  # Provider id (its accounts' sign-in source).
+  providerId: cluster
+  displayName: Kubernetes
+  # The audience pods request in their projected token volume, e.g. "mlflow-api". Required: choose
+  # one for this server; a token for any other audience is refused.
+  audience: ""
+  # The cluster's service-account issuer. Required:
+  # kubectl get --raw /.well-known/openid-configuration | jq -r .issuer
+  issuer: ""
+  # Namespaces whose service accounts may authenticate. Required; checked on every request.
+  namespaceAllowlist: []
+  keys:
+    # inCluster: fetch the keys from the API server with the tracking server's own token (needs
+    #   the issuer-discovery role, see rbac.create). inline: paste `kubectl get --raw /openid/v1/jwks`
+    #   into jwksInline (you own key rotation). discovery: a public issuer discovery URL (EKS, GKE, AKS).
+    mode: inCluster
+    # jwksUri: https://kubernetes.default.svc/openid/v1/jwks
+    # jwksInline: '{"keys":[...]}'
+    # discoveryUrl: https://oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE/.well-known/openid-configuration
+    # caBundlePath: /path/to/ca.crt
+  rbac:
+    # With keys.mode inCluster, bind system:service-account-issuer-discovery to the tracking
+    # server's service account (requires serviceAccount.create or serviceAccount.name).
+    create: true
+
+# -----------------------------------------------------------------
+# Scheduled trash cleanup
+# -----------------------------------------------------------------
+# A CronJob that permanently deletes what users moved to MLflow's trash, with the plugin's own
+# cleanup (`mlflow-oidc-auth trash cleanup`), and then removes permission rows of experiments that
+# no longer exist (`mlflow-oidc-auth trash sweep-permissions --apply`). It runs in-process in the
+# same image with the tracking server's configuration and secrets: no HTTP call, no token, no admin
+# account. Use it instead of `mlflow gc`, which leaves this plugin's permission rows behind.
+# With workspaces on (MLFLOW_ENABLE_WORKSPACES, however the server gets it) every workspace is cleaned.
+# Needs mlflow-oidc-auth 11.7.0+. The job pod may run on any node: an artifact destination on a
+# ReadWriteOnce volume is not supported (use an object store or a ReadWriteMany volume).
+trashCleanup:
+  enabled: false
+  schedule: "0 3 * * *"
+  # timeZone: "Etc/UTC"
+  # Only what has been in the trash longer than this (e.g. 30d, 7d12h).
+  olderThan: "30d"
+  sweepPermissions: true
+  activeDeadlineSeconds: 3600
+  backoffLimit: 0
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  # resources:
+  #   requests:
+  #     cpu: 100m
+  #     memory: 256Mi
 
 # -----------------------------------------------------------------
 # Additional ConfigMaps/Secrets to Mount

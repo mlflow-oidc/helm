@@ -1,0 +1,30 @@
+{{- /*
+  Lets the tracking server read the cluster's service-account signing keys
+  (kubernetesAuth.keys.mode inCluster): the plugin fetches them with its own pod's token.
+  system:service-account-issuer-discovery only exposes the issuer's discovery document and public keys.
+*/ -}}
+{{- $k := default (dict) .Values.kubernetesAuth -}}
+{{- $keys := default (dict) $k.keys -}}
+{{- $rbac := default (dict) $k.rbac -}}
+{{- if and $k.enabled (eq (default "inCluster" $keys.mode) "inCluster") (not (and (hasKey $rbac "create") (eq (toString $rbac.create) "false"))) }}
+{{- $sa := include "common.serviceAccountName" . }}
+{{- if eq $sa "default" }}
+{{- fail "kubernetesAuth with keys.mode inCluster binds the issuer-discovery role to the tracking server's service account: set serviceAccount.create (or serviceAccount.name) so it is not the namespace's shared \"default\" account, or set kubernetesAuth.rbac.create false and grant it yourself" }}
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  {{- /* Cluster-scoped, so the namespace is part of the name. ":" cannot occur in a namespace or release
+       name, so two (namespace, release) pairs never collide; names may be 253 characters, no truncation. */}}
+  name: {{ printf "%s:%s-issuer-discovery" .Release.Namespace (include "common.fullname" .) }}
+  labels:
+    {{- include "common.labels.standard" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:service-account-issuer-discovery
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
