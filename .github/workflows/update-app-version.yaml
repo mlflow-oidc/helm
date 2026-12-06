@@ -67,7 +67,7 @@ jobs:
       # closed on purpose and is not reopened every night. A branch with no pull request at all is
       # left by a run that pushed it but could not open the pull request (for example before
       # "Allow GitHub Actions to create and approve pull requests" was enabled): open it now.
-      - name: Skip if a pull request already exists for this version
+      - name: Decide whether to bump, open a pull request for a pushed branch, or do nothing
         id: branch
         if: steps.versions.outputs.newer == 'true'
         shell: bash
@@ -118,8 +118,9 @@ jobs:
           BRANCH: ${{ steps.branch.outputs.name }}
         run: |
           set -eo pipefail
+          # The branch as pushed, the whole tree: what the pull request will propose, not a mix with main.
           git fetch --depth 1 origin "$BRANCH"
-          git checkout FETCH_HEAD -- "$CHART_DIR"
+          git checkout --detach FETCH_HEAD
           echo "chart_version=$(awk '/^version:/ {print $2; exit}' "${CHART_DIR}/Chart.yaml")" >> "$GITHUB_OUTPUT"
           if ! (cd "$CHART_DIR" && helm dependency build >/dev/null 2>&1); then
             (cd "$CHART_DIR" && helm dependency update >/dev/null)
