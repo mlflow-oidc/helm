@@ -63,24 +63,33 @@ jobs:
             echo "major=$([ -n "$latest" ] && [ "${plugin%%.*}" != "${current_app%%.*}" ] && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Skip if a pull request is already open for this version
+      # A pull request for this version, in any state, means there is nothing to do: a closed one was
+      # closed on purpose and is not reopened every night. A branch with no pull request at all is
+      # left by a run that pushed it but could not open the pull request (for example before
+      # "Allow GitHub Actions to create and approve pull requests" was enabled): open it now.
+      - name: Skip if a pull request already exists for this version
         id: branch
         if: steps.versions.outputs.newer == 'true'
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           LATEST: ${{ steps.versions.outputs.latest }}
         run: |
+          set -eo pipefail
           branch="chore/${CHART}-image-${LATEST}"
           echo "name=${branch}" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+          prs=$(gh pr list --head "$branch" --state all --json number --jq length)
+          if [ "$prs" != "0" ]; then
+            echo "state=has-pr" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            echo "state=branch-only" >> "$GITHUB_OUTPUT"
           else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "state=new" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Bump the chart
         id: bump
-        if: steps.versions.outputs.newer == 'true' && steps.branch.outputs.exists == 'false'
+        if: steps.versions.outputs.newer == 'true' && steps.branch.outputs.state == 'new'
         shell: bash
         env:
           LATEST: ${{ steps.versions.outputs.latest }}
@@ -101,7 +110,7 @@ jobs:
           charts_json: '[{"name":"mlflow-tracking-server","path":"charts/mlflow-tracking-server"}]'
 
       - name: Open a pull request
-        if: steps.bump.outcome == 'success'
+        if: steps.bump.outcome == 'success' || steps.branch.outputs.state == 'branch-only'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,14 +119,21 @@ jobs:
           MAJOR: ${{ steps.versions.outputs.major }}
           BRANCH: ${{ steps.branch.outputs.name }}
           CHART_VERSION: ${{ steps.bump.outputs.chart_version }}
+          STATE: ${{ steps.branch.outputs.state }}
         run: |
           set -eo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$BRANCH"
-          git add "$CHART_DIR"
-          git commit -m "feat: update ${CHART} chart to v${CHART_VERSION} for image ${LATEST}"
-          git push origin "$BRANCH"
+          if [ "$STATE" = "branch-only" ]; then
+            # Pushed by an earlier run with the same bump; read its chart version instead of bumping again.
+            git fetch --depth 1 origin "$BRANCH"
+            CHART_VERSION=$(git show FETCH_HEAD:"${CHART_DIR}/Chart.yaml" | awk '/^version:/ {print $2; exit}')
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$BRANCH"
+            git add "$CHART_DIR"
+            git commit -m "feat: update ${CHART} chart to v${CHART_VERSION} for image ${LATEST}"
+            git push origin "$BRANCH"
+          fi
           note="A new build or a patch or minor plugin release: no chart changes are expected. Check the MLflow version in the tag: a new MLflow minor can need a database migration (mlflow db upgrade)."
           if [ "$MAJOR" = "true" ]; then
             note="**A new plugin major version (image ${CURRENT} to ${LATEST}).** It can have breaking changes: read the plugin's release notes and upgrade checklist, update the chart (values, README upgrade notes, the changes annotation) as needed, and only then merge."
