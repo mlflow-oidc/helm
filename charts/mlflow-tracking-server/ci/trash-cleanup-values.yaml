@@ -1,6 +1,4 @@
 # Rendered by the lint-charts action: the trash cleanup CronJob with an external secret mounted as files.
-image:
-  tag: "11.7.0"
 secrets:
   externalSecretName: mlflow-secrets
   mountAsFiles:

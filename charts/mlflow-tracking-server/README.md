@@ -662,14 +662,14 @@ containers (a database proxy sidecar, say) of the tracking server.
 
 ## Image tags
 
-The chart's `appVersion` is the mlflow-oidc-auth release it targets (currently `11.5.1`). Its default `image.tag` is one
+The chart's `appVersion` is the mlflow-oidc-auth release it targets (currently `11.7.0`). Its default `image.tag` is one
 immutable build of that release, `<mlflow>-<plugin>-<build date>`. The
 [image repository](https://github.com/mlflow-oidc/mlflow-tracking-server-docker) publishes every build under three tags:
 
 | Tag | Example | Moves? |
 |---|---|---|
-| MLflow, plugin and build date | `3.18.0-11.5.1-20261206` | Never. The chart's default. |
-| plugin version | `11.5.1` | Yes, to each rebuild of that release (a new MLflow, a refreshed base image). |
+| MLflow, plugin and build date | `3.18.0-11.7.0-20261206` | Never. The chart's default. |
+| plugin version | `11.7.0` | Yes, to each rebuild of that release (a new MLflow, a refreshed base image). |
 | `latest` | `latest` | Yes, to every build. Not recommended. |
 
 Because the default never moves, every node and every pod runs the same build. A moving tag would not give you that:
@@ -679,15 +679,12 @@ release arrives as a chart minor or major release. A scheduled workflow opens th
 
 ## Upgrading
 
-### 5.0.x to 5.1.0
+### 4.x to 5.1.0
 
-Nothing to change: `authProviders`, `kubernetesAuth` and `trashCleanup` are off unless you set them, and a chart that sets
-none renders the same manifests as 5.0.x. If you run `mlflow gc` from a CronJob of your own, switch to `trashCleanup`.
-
-### 4.x to 5.0.0
-
-The default image moves from mlflow-oidc-auth 9.0.2 on MLflow 3.16.1 to mlflow-oidc-auth 11.5.1 on MLflow 3.18.0. The chart's
-templates and values are unchanged; what changes is the software they run.
+The default image moves from mlflow-oidc-auth 9.0.2 on MLflow 3.16.1 to mlflow-oidc-auth 11.7.0 on MLflow 3.18.0. The new
+values (`authProviders`, `kubernetesAuth`, `trashCleanup`, `configmap.checksumEnabled`) are off unless you set them, so
+existing templates and values render as before; what changes is the software they run. If you run `mlflow gc` from a
+CronJob of your own, switch to `trashCleanup`. (5.0.0 was not published.)
 
 - **Prompt access moves to prompt patterns (mlflow-oidc-auth 11.0).** MLflow prompt calls are authorized with *prompt*
   patterns instead of registered-model patterns. A user who reaches prompts only through a registered-model pattern loses
@@ -702,7 +699,7 @@ templates and values are unchanged; what changes is the software they run.
   image: a bare `postgresql://` URL with only psycopg2 installed needs `psycopg`, or the URL `postgresql+psycopg2://`.
 - Read the plugin's release notes from
   [10.0.0](https://github.com/mlflow-oidc/mlflow-oidc-auth/releases/tag/v10.0.0) to
-  [11.5.1](https://github.com/mlflow-oidc/mlflow-oidc-auth/releases/tag/v11.5.1) for the new, opt-in settings.
+  [11.7.0](https://github.com/mlflow-oidc/mlflow-oidc-auth/releases/tag/v11.7.0) for the new, opt-in settings.
 
 ### 4.0.x to 4.1.0
 
