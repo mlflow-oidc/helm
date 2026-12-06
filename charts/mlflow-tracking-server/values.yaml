@@ -262,6 +262,15 @@ serviceAccount:
   # name: ""
 
 # -----------------------------------------------------------------
+# ConfigMap rollout
+# -----------------------------------------------------------------
+# Pods read config.data through envFrom, which a ConfigMap change does not restart. Set true to
+# roll the pods whenever the rendered ConfigMap changes. (A change to authProviders or
+# kubernetesAuth always rolls them.)
+# configmap:
+#   checksumEnabled: true
+
+# -----------------------------------------------------------------
 # Identity provider registry (AUTH_PROVIDERS)
 # -----------------------------------------------------------------
 # Empty (default): the flat OIDC_* settings in config.data define the single "default" provider,

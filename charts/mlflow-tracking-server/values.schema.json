@@ -227,6 +227,12 @@
         "resources": { "type": "object" }
       }
     },
+    "configmap": {
+      "type": "object",
+      "description": "Roll the pods when the ConfigMap changes (a checksum annotation on the pod template)",
+      "additionalProperties": false,
+      "properties": { "checksumEnabled": { "type": "boolean", "default": false } }
+    },
     "serviceAccount": {
       "type": "object",
       "properties": {
@@ -242,7 +248,8 @@
 
     "resources": {
       "type": "object",
-      "description": "Kubernetes resource requests and limits",
+      "description": "Kubernetes resource requests and limits. The common library reads both maps, so set both or neither",
+      "dependencies": { "requests": ["limits"], "limits": ["requests"] },
       "properties": {
         "limits": {
           "type": "object",

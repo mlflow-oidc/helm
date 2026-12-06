@@ -165,6 +165,9 @@ volumeMounts:
 {{- end -}}
 {{- if $k.enabled -}}
   {{- $id := default "cluster" $k.providerId -}}
+  {{- if has (lower $id) (list "internal" "kubernetes" "default") -}}
+    {{- fail (printf "kubernetesAuth.providerId %q is reserved: internal and kubernetes by the plugin, default for the sign-in provider. Use another id, e.g. \"cluster\"" $id) -}}
+  {{- end -}}
   {{- if has $id $ids -}}
     {{- fail (printf "kubernetesAuth.providerId %q is also an id in authProviders" $id) -}}
   {{- end -}}
@@ -184,7 +187,12 @@ volumeMounts:
   {{- $mode := default "inCluster" $keys.mode -}}
   {{- $entry := dict "id" $id "type" "k8s" "display_name" (default "Kubernetes" $k.displayName) "audience" $k.audience "issuer" $k.issuer "namespace_allowlist" $k.namespaceAllowlist -}}
   {{- if eq $mode "inCluster" -}}
-    {{- $_ := set $entry "jwks_uri" (default "https://kubernetes.default.svc/openid/v1/jwks" $keys.jwksUri) -}}
+    {{- $jwksUri := default "https://kubernetes.default.svc/openid/v1/jwks" $keys.jwksUri -}}
+    {{- /* in_cluster sends the tracking server's own service-account token with the key fetch: only to the API server. */ -}}
+    {{- if not (regexMatch "^https://kubernetes\\.default\\.svc(\\.cluster\\.local)?(:443)?/" $jwksUri) -}}
+      {{- fail (printf "kubernetesAuth.keys.jwksUri %q: with keys.mode inCluster the server's own token is sent with the key fetch, so it must be the in-cluster API server (https://kubernetes.default.svc/...). For a public issuer use keys.mode discovery" $jwksUri) -}}
+    {{- end -}}
+    {{- $_ := set $entry "jwks_uri" $jwksUri -}}
     {{- $_ := set $entry "in_cluster" true -}}
   {{- else if eq $mode "inline" -}}
     {{- if not $keys.jwksInline -}}

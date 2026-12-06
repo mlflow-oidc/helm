@@ -657,7 +657,7 @@ containers (a database proxy sidecar, say) of the tracking server.
 - **Failure:** the job fails when the cleanup or the sweep reports anything it could not delete; see the job's log (one JSON
   document per command). The sweep refuses to delete when the tracking store reads from a replica.
 - Needs an image with mlflow-oidc-auth 11.7.0 or later. The chart refuses to render when `image.tag` names an older plugin
-  (`<mlflow>-<plugin>-<date>` or `<plugin>`); any other tag (`latest`, a mirror's own tag) is not judged.
+  in the chart's own form (`<mlflow>-<plugin>-<date>`); any other tag (`<plugin>`, `latest`, a mirror's own tag) is not judged.
 - The job's pods have their own labels, so the tracking server's Service never routes traffic to them.
 
 ## Image tags
