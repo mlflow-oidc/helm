@@ -18,6 +18,7 @@ Deploy MLflow Tracking Server with OIDC authentication using [mlflow-oidc-auth](
 - **Artifact Storage** - S3, Azure Blob, GCS support
 - **Health Endpoints** - Built-in liveness (`/health/live`) and readiness (`/health/ready`) probes
 - **Database Schema Upgrades** - Optional `mlflow db upgrade` init container before the server starts
+- **Kubernetes Service-Account Authentication** - Pods authenticate with their projected token; no stored MLflow credential
 - **Init Containers and Native Sidecars** - e.g. a Cloud SQL Auth Proxy next to the server
 - **Restricted Pod Security** - Pod seccomp profile and container security context
 - **JWT Audience Validation** - Optional `aud` claim enforcement for production security
@@ -557,6 +558,75 @@ volumeMounts:
   - name: artifacts
     mountPath: /mlflow-data    # MLFLOW_ARTIFACTS_DESTINATION
 ```
+
+## Kubernetes service-account authentication
+
+Pods in the cluster can authenticate to MLflow with their projected service-account token, so automation needs no
+stored MLflow credential: the kubelet issues and rotates the token, and nothing has to be copied into a Secret. The
+plugin validates the token itself (no TokenReview call). Details:
+[Kubernetes service accounts](https://github.com/mlflow-oidc/mlflow-oidc-auth/blob/main/docs/kubernetes-auth.md).
+
+```yaml
+serviceAccount:
+  create: true            # the issuer-discovery role is bound to this account (keys.mode inCluster)
+
+# kubernetesAuth adds a provider to AUTH_PROVIDERS, which replaces the one the flat OIDC_* settings define:
+# list your sign-in provider here. Id "default" keeps OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and existing identity bindings.
+authProviders:
+  - id: default
+    type: oidc
+    display_name: "Sign in with OIDC"
+    discovery_url: "https://idp.example.com/.well-known/openid-configuration"
+    issuer: "https://idp.example.com"
+    audience: "my-mlflow-client-id"
+
+kubernetesAuth:
+  enabled: true
+  audience: mlflow-api
+  issuer: "https://kubernetes.default.svc.cluster.local"   # kubectl get --raw /.well-known/openid-configuration | jq -r .issuer
+  namespaceAllowlist: [ml-training, ml-batch]
+```
+
+- **Who gets in:** a service account from a namespace on `namespaceAllowlist`. The list is checked on every request, so
+  removing a namespace revokes it. It becomes `<name>.<namespace>@serviceaccount.cluster.local`, in group
+  `k8s:<namespace>`, and is **never an administrator**. Grant permissions to the `k8s:<namespace>` group (or to the
+  account) in the MLflow permissions UI or API.
+- **Keys:** `keys.mode: inCluster` (default) fetches the cluster's signing keys with the tracking server's own token and
+  binds it `system:service-account-issuer-discovery` (`kubernetesAuth.rbac.create`). Use `inline` (paste
+  `kubectl get --raw /openid/v1/jwks`; you then own key rotation) or `discovery` (a managed cluster's public issuer
+  URL) when MLflow cannot reach the API server.
+- The chart refuses to render without `issuer`, `audience`, a non-empty `namespaceAllowlist`, or a sign-in provider in
+  `authProviders`.
+
+A client pod requests a token for the same audience and hands it to the MLflow client, which sends
+`MLFLOW_TRACKING_TOKEN` as a bearer token. Re-read the file for runs longer than `expirationSeconds`:
+
+```yaml
+spec:
+  serviceAccountName: trainer           # in an allowed namespace
+  containers:
+    - name: train
+      image: my-training-image
+      env:
+        - name: MLFLOW_TRACKING_URI
+          value: http://mlflow-tracking-server.mlflow.svc:8080
+      command: ["sh", "-c", "MLFLOW_TRACKING_TOKEN=$(cat /var/run/secrets/mlflow/token) exec python train.py"]
+      volumeMounts:
+        - name: mlflow-token
+          mountPath: /var/run/secrets/mlflow
+          readOnly: true
+  volumes:
+    - name: mlflow-token
+      projected:
+        sources:
+          - serviceAccountToken:
+              path: token
+              audience: mlflow-api       # kubernetesAuth.audience
+              expirationSeconds: 3600
+```
+
+Do not set `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD` in such a pod: the client then sends basic auth
+and ignores the token.
 
 ## Image tags
 

@@ -262,6 +262,59 @@ serviceAccount:
   # name: ""
 
 # -----------------------------------------------------------------
+# Identity provider registry (AUTH_PROVIDERS)
+# -----------------------------------------------------------------
+# Empty (default): the flat OIDC_* settings in config.data define the single "default" provider,
+# exactly as before. Set, it is rendered into AUTH_PROVIDERS as JSON and REPLACES that provider:
+# list your sign-in provider here, with id "default" for the one OIDC_* described, so it keeps
+# OIDC_CLIENT_ID / OIDC_CLIENT_SECRET and every existing identity binding. A registry entry needs
+# issuer, audience and discovery_url. Client secrets never go here: a provider other than
+# "default" reads OIDC_CLIENT_SECRET_<PROVIDER_ID> (use secretRefs). Field reference:
+# https://github.com/mlflow-oidc/mlflow-oidc-auth/blob/main/docs/configuration.md#provider-registry-fields
+# authProviders:
+#   - id: default
+#     type: oidc
+#     display_name: "Sign in with OIDC"
+#     discovery_url: "https://idp.example.com/.well-known/openid-configuration"
+#     issuer: "https://idp.example.com"
+#     audience: "my-mlflow-client-id"
+authProviders: []
+
+# -----------------------------------------------------------------
+# Kubernetes service-account authentication
+# -----------------------------------------------------------------
+# Lets pods authenticate with their projected service-account token (Authorization: Bearer), so
+# automation in the cluster needs no stored MLflow credential. Adds a "k8s" provider to
+# AUTH_PROVIDERS, so authProviders must also list your sign-in provider (see above). A service
+# account from an allowed namespace becomes <name>.<namespace>@serviceaccount.cluster.local in group
+# k8s:<namespace>, never an administrator. Grant permissions to that group. See the README.
+kubernetesAuth:
+  enabled: false
+  # Provider id (its accounts' sign-in source).
+  providerId: cluster
+  displayName: Kubernetes
+  # The audience pods request in their projected token volume. Required.
+  audience: mlflow-api
+  # The cluster's service-account issuer. Required:
+  # kubectl get --raw /.well-known/openid-configuration | jq -r .issuer
+  issuer: ""
+  # Namespaces whose service accounts may authenticate. Required; checked on every request.
+  namespaceAllowlist: []
+  keys:
+    # inCluster: fetch the keys from the API server with the tracking server's own token (needs
+    #   the issuer-discovery role, see rbac.create). inline: paste `kubectl get --raw /openid/v1/jwks`
+    #   into jwksInline (you own key rotation). discovery: a public issuer discovery URL (EKS, GKE, AKS).
+    mode: inCluster
+    # jwksUri: https://kubernetes.default.svc/openid/v1/jwks
+    # jwksInline: '{"keys":[...]}'
+    # discoveryUrl: https://oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE/.well-known/openid-configuration
+    # caBundlePath: /path/to/ca.crt
+  rbac:
+    # With keys.mode inCluster, bind system:service-account-issuer-discovery to the tracking
+    # server's service account (requires serviceAccount.create or serviceAccount.name).
+    create: true
+
+# -----------------------------------------------------------------
 # Additional ConfigMaps/Secrets to Mount
 # -----------------------------------------------------------------
 # Inject env vars from additional existing ConfigMaps

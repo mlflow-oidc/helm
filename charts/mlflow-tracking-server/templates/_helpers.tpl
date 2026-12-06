@@ -135,3 +135,76 @@ volumeMounts:
   {{- end }}
 {{- end }}
 {{- end -}}
+
+{{/*
+  The identity provider registry, as the JSON array mlflow-oidc-auth reads from AUTH_PROVIDERS:
+  .Values.authProviders as given, plus the Kubernetes service-account provider when
+  kubernetesAuth.enabled. Renders nothing when there is neither, so the flat OIDC_* settings keep
+  defining the single "default" provider exactly as before.
+*/}}
+{{- define "application.authProviders" -}}
+{{- $k := default (dict) .Values.kubernetesAuth -}}
+{{- $providers := list -}}
+{{- $ids := list -}}
+{{- $interactive := false -}}
+{{- range $i, $p := (default (list) .Values.authProviders) -}}
+  {{- if not (kindIs "map" $p) -}}
+    {{- fail (printf "authProviders[%d] must be an object (a provider registry entry)" $i) -}}
+  {{- end -}}
+  {{- if not $p.id -}}
+    {{- fail (printf "authProviders[%d] needs an id" $i) -}}
+  {{- end -}}
+  {{- if has $p.id $ids -}}
+    {{- fail (printf "authProviders: the id %q is used twice" $p.id) -}}
+  {{- end -}}
+  {{- $ids = append $ids $p.id -}}
+  {{- if and (has (default "oidc" $p.type) (list "oidc" "saml")) (not (and (hasKey $p "interactive") (eq (toString $p.interactive) "false"))) -}}
+    {{- $interactive = true -}}
+  {{- end -}}
+  {{- $providers = append $providers $p -}}
+{{- end -}}
+{{- if $k.enabled -}}
+  {{- $id := default "cluster" $k.providerId -}}
+  {{- if has $id $ids -}}
+    {{- fail (printf "kubernetesAuth.providerId %q is also an id in authProviders" $id) -}}
+  {{- end -}}
+  {{- if not $interactive -}}
+    {{- fail "kubernetesAuth.enabled sets AUTH_PROVIDERS, which replaces the provider the flat OIDC_* settings define. Add your sign-in provider to authProviders, with id \"default\" for the one OIDC_* described (it keeps OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and existing identity bindings): see the README's Kubernetes service-account authentication" -}}
+  {{- end -}}
+  {{- if not $k.audience -}}
+    {{- fail "kubernetesAuth.audience is required: the audience pods request for their projected token (an unpinned audience would accept any pod's token minted for another service)" -}}
+  {{- end -}}
+  {{- if not $k.issuer -}}
+    {{- fail "kubernetesAuth.issuer is required: the cluster's service-account issuer (kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)" -}}
+  {{- end -}}
+  {{- if not $k.namespaceAllowlist -}}
+    {{- fail "kubernetesAuth.namespaceAllowlist must name at least one namespace: it is the whole authorization decision for cluster tokens, and an empty list admits nobody" -}}
+  {{- end -}}
+  {{- $keys := default (dict) $k.keys -}}
+  {{- $mode := default "inCluster" $keys.mode -}}
+  {{- $entry := dict "id" $id "type" "k8s" "display_name" (default "Kubernetes" $k.displayName) "audience" $k.audience "issuer" $k.issuer "namespace_allowlist" $k.namespaceAllowlist -}}
+  {{- if eq $mode "inCluster" -}}
+    {{- $_ := set $entry "jwks_uri" (default "https://kubernetes.default.svc/openid/v1/jwks" $keys.jwksUri) -}}
+    {{- $_ := set $entry "in_cluster" true -}}
+  {{- else if eq $mode "inline" -}}
+    {{- if not $keys.jwksInline -}}
+      {{- fail "kubernetesAuth.keys.jwksInline is required with keys.mode inline (kubectl get --raw /openid/v1/jwks)" -}}
+    {{- end -}}
+    {{- $_ := set $entry "jwks_inline" $keys.jwksInline -}}
+  {{- else if eq $mode "discovery" -}}
+    {{- if not $keys.discoveryUrl -}}
+      {{- fail "kubernetesAuth.keys.discoveryUrl is required with keys.mode discovery" -}}
+    {{- end -}}
+    {{- $_ := set $entry "discovery_url" $keys.discoveryUrl -}}
+  {{- else -}}
+    {{- fail (printf "kubernetesAuth.keys.mode must be inCluster, inline or discovery, not %q" $mode) -}}
+  {{- end -}}
+  {{- with $keys.caBundlePath -}}
+    {{- $_ := set $entry "ca_bundle_path" . -}}
+  {{- end -}}
+  {{- $providers = append $providers $entry -}}
+{{- end -}}
+{{- if $providers -}}
+{{- toJson $providers -}}
+{{- end -}}
+{{- end -}}

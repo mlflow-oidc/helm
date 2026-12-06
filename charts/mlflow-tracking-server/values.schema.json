@@ -173,6 +173,43 @@
       }
     },
 
+    "authProviders": {
+      "type": "array",
+      "description": "Identity provider registry entries, rendered into AUTH_PROVIDERS. Replaces the provider the flat OIDC_* settings define",
+      "items": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string", "minLength": 1 } } }
+    },
+    "kubernetesAuth": {
+      "type": "object",
+      "description": "Kubernetes service-account authentication: a k8s provider added to AUTH_PROVIDERS",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "providerId": { "type": "string", "minLength": 1, "default": "cluster" },
+        "displayName": { "type": "string" },
+        "audience": { "type": "string" },
+        "issuer": { "type": "string" },
+        "namespaceAllowlist": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
+        },
+        "keys": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "type": "string", "enum": ["inCluster", "inline", "discovery"], "default": "inCluster" },
+            "jwksUri": { "type": "string" },
+            "jwksInline": { "type": "string" },
+            "discoveryUrl": { "type": "string" },
+            "caBundlePath": { "type": "string" }
+          }
+        },
+        "rbac": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "create": { "type": "boolean", "default": true } }
+        }
+      }
+    },
     "serviceAccount": {
       "type": "object",
       "properties": {
