@@ -74,6 +74,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LATEST: ${{ steps.versions.outputs.latest }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
         run: |
           set -eo pipefail
           branch="chore/${CHART}-image-${LATEST}"
@@ -91,11 +92,15 @@ jobs:
           elif git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
             # Only a branch cut from the current main is proposed as is: an older one would carry a stale
             # Chart.yaml and values.yaml. Leave it, with a warning, rather than open a pull request for it.
-            behind=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${branch}" --jq .behind_by 2>/dev/null || echo unknown)
-            if [ "$behind" = "0" ]; then
+            compare="repos/${GITHUB_REPOSITORY}/compare/${DEFAULT_BRANCH}...${branch}"
+            if ! behind=$(gh api "$compare" --jq .behind_by 2>/dev/null) \
+              && ! { sleep 15; behind=$(gh api "$compare" --jq .behind_by); }; then
+              echo "::warning title=Version bump skipped::Could not compare ${branch} with ${DEFAULT_BRANCH}; the next run retries."
+              echo "state=unknown" >> "$GITHUB_OUTPUT"
+            elif [ "$behind" = "0" ]; then
               echo "state=branch-only" >> "$GITHUB_OUTPUT"
             else
-              echo "::warning title=Stale bump branch::${branch} is not based on the current main (behind: ${behind}). Delete it and the next run recreates the bump on main."
+              echo "::warning title=Stale bump branch::${branch} is ${behind} commit(s) behind ${DEFAULT_BRANCH}. Delete it and the next run recreates the bump on ${DEFAULT_BRANCH}."
               echo "state=stale" >> "$GITHUB_OUTPUT"
             fi
           else
