@@ -10,7 +10,25 @@
 {{- $mountAsFiles := default (dict) $secrets.mountAsFiles -}}
 {{- $image := default (dict) .Values.image -}}
 {{- $configData := default (dict) .Values.config.data -}}
-{{- $workspaces := eq (lower (toString (default "false" (index $configData "MLFLOW_ENABLE_WORKSPACES")))) "true" -}}
+{{- /* config.data keys are upper-cased into the ConfigMap, so look the setting up case-insensitively. */ -}}
+{{- $workspaces := false -}}
+{{- range $key, $value := $configData }}
+{{- if and (eq (upper $key) "MLFLOW_ENABLE_WORKSPACES") (eq (lower (toString $value)) "true") }}
+{{- $workspaces = true -}}
+{{- end }}
+{{- end }}
+{{- /* The mlflow-oidc-auth command exists from plugin 11.7.0. The plugin version is the middle part of an
+     immutable tag (<mlflow>-<plugin>-<date>), the whole of a moving tag (<plugin>), else appVersion. */ -}}
+{{- $tag := toString (default (include "common.chart.appVersion" .) $image.tag) -}}
+{{- $pluginVersion := toString .Chart.AppVersion -}}
+{{- if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+$" $tag }}
+{{- $pluginVersion = index (splitList "-" $tag) 1 -}}
+{{- else if regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+$" $tag }}
+{{- $pluginVersion = $tag -}}
+{{- end }}
+{{- if not (semverCompare ">=11.7.0" $pluginVersion) }}
+{{- fail (printf "trashCleanup needs mlflow-oidc-auth 11.7.0 or later (the mlflow-oidc-auth command); the image tag %q carries plugin %s. Set image.tag to a newer build." $tag $pluginVersion) }}
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -31,9 +49,16 @@ spec:
       activeDeadlineSeconds: {{ default 3600 $tc.activeDeadlineSeconds }}
       template:
         metadata:
+          {{- /* Not common.labels.standard: its name/instance pair is the Service and Deployment selector,
+               and this pod must never receive the tracking server's traffic. */}}
           labels:
-            {{- include "common.labels.standard" . | nindent 12 }}
+            app.kubernetes.io/name: {{ printf "%s-trash-cleanup" (include "common.name" .) | trunc 63 | trimSuffix "-" }}
+            app.kubernetes.io/instance: {{ printf "%s-trash-cleanup" (include "common.fullname" .) | trunc 63 | trimSuffix "-" }}
+            app.kubernetes.io/part-of: {{ template "common.fullname" . }}
             app.kubernetes.io/component: trash-cleanup
+            app.kubernetes.io/managed-by: {{ .Release.Service }}
+            app.kubernetes.io/version: {{ include "common.chart.appVersion" . | toString | quote }}
+            helm.sh/chart: {{ template "common.chartref" . }}
         spec:
           restartPolicy: Never
           serviceAccountName: {{ template "common.serviceAccountName" . }}

@@ -1,8 +1,12 @@
 {{- template "common.configmap" (list . "application.env_configmap") -}}
 {{- define "application.env_configmap" -}}
 {{- $authProviders := include "application.authProviders" . }}
-{{- if and $authProviders (hasKey (default (dict) .Values.config.data) "AUTH_PROVIDERS") }}
+{{- if $authProviders }}
+{{- range $key, $_ := (default (dict) .Values.config.data) }}
+{{- if eq (upper $key) "AUTH_PROVIDERS" }}
 {{- fail "Set either config.data.AUTH_PROVIDERS or authProviders / kubernetesAuth, not both" }}
+{{- end }}
+{{- end }}
 {{- end }}
 data:
   {{- with .Values.config.data }}

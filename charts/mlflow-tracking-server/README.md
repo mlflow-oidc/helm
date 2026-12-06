@@ -655,7 +655,9 @@ containers (a database proxy sidecar, say) of the tracking server.
 - **Workspaces:** with `config.data.MLFLOW_ENABLE_WORKSPACES: "true"`, every workspace is cleaned (`--all-workspaces`).
 - **Failure:** the job fails when the cleanup or the sweep reports anything it could not delete; see the job's log (one JSON
   document per command). The sweep refuses to delete when the tracking store reads from a replica.
-- Needs an image with mlflow-oidc-auth 11.7.0 or later.
+- Needs an image with mlflow-oidc-auth 11.7.0 or later. The chart refuses to render otherwise: it reads the plugin version
+  from `image.tag` (`<mlflow>-<plugin>-<date>` or `<plugin>`), or from `appVersion` for any other tag.
+- The job's pods have their own labels, so the tracking server's Service never routes traffic to them.
 
 ## Image tags
 
