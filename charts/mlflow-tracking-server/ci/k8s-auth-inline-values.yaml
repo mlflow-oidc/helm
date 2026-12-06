@@ -1,0 +1,14 @@
+# Rendered by the lint-charts action: Kubernetes service-account auth with inline keys (no RBAC).
+authProviders:
+  - id: default
+    type: oidc
+    discovery_url: https://idp.example.com/.well-known/openid-configuration
+    issuer: https://idp.example.com
+    audience: mlflow
+kubernetesAuth:
+  enabled: true
+  issuer: https://kubernetes.default.svc.cluster.local
+  namespaceAllowlist: [team-a, team-b]
+  keys:
+    mode: inline
+    jwksInline: '{"keys":[]}'

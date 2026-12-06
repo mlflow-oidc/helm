@@ -46,7 +46,15 @@ runs:
             echo "Dependencies update/build failed for $name" >&2
           fi
 
-          if ! (cd "$path" && helm lint .); then
+          # Also lint and render with each ci/*-values.yaml, so features that are off by default are checked.
+          lint_ok=true
+          (cd "$path" && helm lint .) || lint_ok=false
+          for values in "$path"/ci/*-values.yaml; do
+            [ -e "$values" ] || continue
+            echo "Linting $name with $(basename "$values")"
+            (cd "$path" && helm lint . -f "ci/$(basename "$values")" && helm template ci . -f "ci/$(basename "$values")" >/dev/null) || lint_ok=false
+          done
+          if [ "$lint_ok" != "true" ]; then
             success=false
             jq --arg n "$name" --arg p "$path" '. += [{name:$n,path:$p,result:"lint_failed"}]' /tmp/lint_report.json > /tmp/lint_report.json.tmp && mv /tmp/lint_report.json.tmp /tmp/lint_report.json
             if [ "$FAIL_FAST" = "true" ]; then
