@@ -560,14 +560,14 @@ volumeMounts:
 
 ## Image tags
 
-The chart's `appVersion` is the mlflow-oidc-auth release it targets (currently `9.0.2`). Its default `image.tag` is one
+The chart's `appVersion` is the mlflow-oidc-auth release it targets (currently `11.5.1`). Its default `image.tag` is one
 immutable build of that release, `<mlflow>-<plugin>-<build date>`. The
 [image repository](https://github.com/mlflow-oidc/mlflow-tracking-server-docker) publishes every build under three tags:
 
 | Tag | Example | Moves? |
 |---|---|---|
-| MLflow, plugin and build date | `3.16.1-9.0.2-20261001` | Never. The chart's default. |
-| plugin version | `9.0.2` | Yes, to each rebuild of that release (a new MLflow, a refreshed base image). |
+| MLflow, plugin and build date | `3.18.0-11.5.1-20261206` | Never. The chart's default. |
+| plugin version | `11.5.1` | Yes, to each rebuild of that release (a new MLflow, a refreshed base image). |
 | `latest` | `latest` | Yes, to every build. Not recommended. |
 
 Because the default never moves, every node and every pod runs the same build. A moving tag would not give you that:
@@ -576,6 +576,26 @@ New builds (a new MLflow, a security rebuild of the base image) arrive as chart 
 release arrives as a chart minor or major release. A scheduled workflow opens the pull request for each.
 
 ## Upgrading
+
+### 4.x to 5.0.0
+
+The default image moves from mlflow-oidc-auth 9.0.2 on MLflow 3.16.1 to mlflow-oidc-auth 11.5.1 on MLflow 3.18.0. The chart's
+templates and values are unchanged; what changes is the software they run.
+
+- **Prompt access moves to prompt patterns (mlflow-oidc-auth 11.0).** MLflow prompt calls are authorized with *prompt*
+  patterns instead of registered-model patterns. A user who reaches prompts only through a registered-model pattern loses
+  that access: add the equivalent prompt patterns, for the user or their group, **before** upgrading. Non-admins can no longer
+  set or delete the `mlflow.prompt.is_prompt` tag.
+- **The MLflow database schema may need a migration.** MLflow 3.16.1 to 3.18.0 can add migrations, and the server refuses to
+  start on an outdated schema. Enable `dbUpgrade.enabled`, or run `mlflow db upgrade` against `MLFLOW_BACKEND_STORE_URI`
+  yourself, before the new pods start (see [Database schema upgrades](#database-schema-upgrades), including the note on
+  several replicas). The plugin migrates its own database (`OIDC_USERS_DB_URI`) on start, as before.
+- **Python 3.11 and SQLAlchemy 2.1 (mlflow-oidc-auth 10.0).** The image already provides both, and it ships both
+  `psycopg` and `psycopg2-binary`, so an existing `postgresql://` URL keeps working. This only matters if you build your own
+  image: a bare `postgresql://` URL with only psycopg2 installed needs `psycopg`, or the URL `postgresql+psycopg2://`.
+- Read the plugin's release notes from
+  [10.0.0](https://github.com/mlflow-oidc/mlflow-oidc-auth/releases/tag/v10.0.0) to
+  [11.5.1](https://github.com/mlflow-oidc/mlflow-oidc-auth/releases/tag/v11.5.1) for the new, opt-in settings.
 
 ### 4.0.x to 4.1.0
 
