@@ -19,6 +19,7 @@ Deploy MLflow Tracking Server with OIDC authentication using [mlflow-oidc-auth](
 - **Health Endpoints** - Built-in liveness (`/health/live`) and readiness (`/health/ready`) probes
 - **Database Schema Upgrades** - Optional `mlflow db upgrade` init container before the server starts
 - **Kubernetes Service-Account Authentication** - Pods authenticate with their projected token; no stored MLflow credential
+- **Scheduled Trash Cleanup** - A CronJob that empties MLflow's trash and removes orphaned permission rows, instead of `mlflow gc`
 - **Init Containers and Native Sidecars** - e.g. a Cloud SQL Auth Proxy next to the server
 - **Restricted Pod Security** - Pod seccomp profile and container security context
 - **JWT Audience Validation** - Optional `aud` claim enforcement for production security
@@ -628,6 +629,34 @@ spec:
 Do not set `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD` in such a pod: the client then sends basic auth
 and ignores the token.
 
+## Scheduled trash cleanup
+
+MLflow's trash keeps deleted experiments and runs until something deletes them permanently. With this plugin, use the
+chart's CronJob instead of `mlflow gc`:
+
+```yaml
+trashCleanup:
+  enabled: true
+  schedule: "0 3 * * *"
+  olderThan: "30d"          # only what has been in the trash longer than this
+  sweepPermissions: true
+```
+
+Each run executes `mlflow-oidc-auth trash cleanup --older-than 30d` and then
+`mlflow-oidc-auth trash sweep-permissions --apply`. Both use the image, ConfigMap, secrets, secret files and init
+containers (a database proxy sidecar, say) of the tracking server.
+
+- **Why not `mlflow gc`:** it deletes from MLflow's database directly and leaves this plugin's permission rows behind.
+  On a store that reuses experiment ids (SQLite), such a row can attach to a new experiment. The plugin's cleanup removes
+  the rows of the experiments it deletes, and the sweep removes rows left by earlier deletions.
+- **No token, no admin account:** the commands run in-process with the database and artifact-store credentials the server
+  already has. Nothing is sent over HTTP, and there is no MLflow credential to issue, store or rotate. Whoever can read the
+  server's secrets could already do this.
+- **Workspaces:** with `config.data.MLFLOW_ENABLE_WORKSPACES: "true"`, every workspace is cleaned (`--all-workspaces`).
+- **Failure:** the job fails when the cleanup or the sweep reports anything it could not delete; see the job's log (one JSON
+  document per command). The sweep refuses to delete when the tracking store reads from a replica.
+- Needs an image with mlflow-oidc-auth 11.7.0 or later.
+
 ## Image tags
 
 The chart's `appVersion` is the mlflow-oidc-auth release it targets (currently `11.5.1`). Its default `image.tag` is one
@@ -646,6 +675,11 @@ New builds (a new MLflow, a security rebuild of the base image) arrive as chart 
 release arrives as a chart minor or major release. A scheduled workflow opens the pull request for each.
 
 ## Upgrading
+
+### 5.0.x to 5.1.0
+
+Nothing to change: `authProviders`, `kubernetesAuth` and `trashCleanup` are off unless you set them, and a chart that sets
+none renders the same manifests as 5.0.x. If you run `mlflow gc` from a CronJob of your own, switch to `trashCleanup`.
 
 ### 4.x to 5.0.0
 
