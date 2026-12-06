@@ -278,7 +278,9 @@ serviceAccount:
 # list your sign-in provider here, with id "default" for the one OIDC_* described, so it keeps
 # OIDC_CLIENT_ID / OIDC_CLIENT_SECRET and every existing identity binding. A registry entry needs
 # issuer, audience and discovery_url. Client secrets never go here: a provider other than
-# "default" reads OIDC_CLIENT_SECRET_<PROVIDER_ID> (use secretRefs). Field reference:
+# "default" reads OIDC_CLIENT_SECRET_<PROVIDER_ID> (use secretRefs); the chart refuses secret fields.
+# An AUTH_PROVIDERS key in secrets.externalSecretName would silently override this (the chart can't see
+# into that Secret): keep it out of the Secret. Field reference:
 # https://github.com/mlflow-oidc/mlflow-oidc-auth/blob/main/docs/configuration.md#provider-registry-fields
 # authProviders:
 #   - id: default
@@ -333,7 +335,8 @@ kubernetesAuth:
 # same image with the tracking server's configuration and secrets: no HTTP call, no token, no admin
 # account. Use it instead of `mlflow gc`, which leaves this plugin's permission rows behind.
 # With workspaces on (MLFLOW_ENABLE_WORKSPACES, however the server gets it) every workspace is cleaned.
-# Needs mlflow-oidc-auth 11.7.0+.
+# Needs mlflow-oidc-auth 11.7.0+. The job pod may run on any node: an artifact destination on a
+# ReadWriteOnce volume is not supported (use an object store or a ReadWriteMany volume).
 trashCleanup:
   enabled: false
   schedule: "0 3 * * *"

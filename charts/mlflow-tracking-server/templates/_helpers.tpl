@@ -157,6 +157,15 @@ volumeMounts:
   {{- if has $p.id $ids -}}
     {{- fail (printf "authProviders: the id %q is used twice" $p.id) -}}
   {{- end -}}
+  {{- if has (toString $p.id) (list "internal" "kubernetes") -}}
+    {{- fail (printf "authProviders: the id %q is reserved by mlflow-oidc-auth" $p.id) -}}
+  {{- end -}}
+  {{- /* The registry is rendered into a ConfigMap, readable by anyone who can read the namespace's ConfigMaps. */ -}}
+  {{- range $field, $_ := $p -}}
+    {{- if or (regexMatch "(?i)(secret|password)" $field) (eq $field "sp_private_key") -}}
+      {{- fail (printf "authProviders[%d].%s: secrets never go into authProviders, which is rendered into a ConfigMap. Use secretRefs (OIDC_CLIENT_SECRET_<PROVIDER_ID>) or, for a SAML key, sp_private_key_file" $i $field) -}}
+    {{- end -}}
+  {{- end -}}
   {{- $ids = append $ids $p.id -}}
   {{- if and (has (default "oidc" $p.type) (list "oidc" "saml")) (not (and (hasKey $p "interactive") (eq (toString $p.interactive) "false"))) -}}
     {{- $interactive = true -}}

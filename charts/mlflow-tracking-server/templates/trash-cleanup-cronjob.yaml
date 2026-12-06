@@ -85,22 +85,13 @@ spec:
                   exit "$rc"
               {{- include "application.envFrom" . | nindent 14 }}
               {{- include "application.env" . | nindent 14 }}
-              {{- /* trashCleanup.resources, else the tracking server's resources with the same defaults the
-                   server container gets, so a quota that requires requests and limits admits the job. */}}
+              {{- /* trashCleanup.resources, else exactly what the server container gets from the common
+                   library (its defaults included), so a quota that requires requests and limits admits the job. */}}
               {{- if $tc.resources }}
               resources:
                 {{- toYaml $tc.resources | nindent 16 }}
               {{- else }}
-              {{- $r := default (dict) .Values.resources }}
-              {{- $req := default (dict) $r.requests }}
-              {{- $lim := default (dict) $r.limits }}
-              resources:
-                requests:
-                  memory: {{ default "640Mi" $req.memory }}
-                  cpu: {{ default "100m" $req.cpu }}
-                limits:
-                  memory: {{ default "2048Mi" $lim.memory }}
-                  cpu: {{ default "1000m" $lim.cpu }}
+              {{- include "common.resources" . | nindent 14 }}
               {{- end }}
               {{- include "application.volumeMounts" . | nindent 14 }}
           {{- if or (and $secrets.externalSecretName $mountAsFiles.enabled) .Values.volumes }}

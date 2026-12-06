@@ -14,8 +14,9 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  {{- /* Cluster-scoped, so the namespace is part of the name; names may be 253 characters, no truncation. */}}
-  name: {{ printf "%s-%s-issuer-discovery" .Release.Namespace (include "common.fullname" .) }}
+  {{- /* Cluster-scoped, so the namespace is part of the name. ":" cannot occur in a namespace or release
+       name, so two (namespace, release) pairs never collide; names may be 253 characters, no truncation. */}}
+  name: {{ printf "%s:%s-issuer-discovery" .Release.Namespace (include "common.fullname" .) }}
   labels:
     {{- include "common.labels.standard" . | nindent 4 }}
 roleRef:

@@ -598,6 +598,10 @@ kubernetesAuth:
   URL) when MLflow cannot reach the API server.
 - The chart refuses to render without `issuer`, `audience`, a non-empty `namespaceAllowlist`, or a sign-in provider in
   `authProviders`.
+- `authProviders` is rendered into the ConfigMap, so the chart refuses secret fields in it (client secrets go in
+  `secretRefs` as `OIDC_CLIENT_SECRET_<PROVIDER_ID>`). It also refuses `AUTH_PROVIDERS` in `config.data`, `env` or
+  `secretRefs`. It can't see into `secrets.externalSecretName`, so keep an `AUTH_PROVIDERS` key out of that Secret:
+  it would silently replace the registry.
 
 A client pod requests a token for the same audience and hands it to the MLflow client, which sends
 `MLFLOW_TRACKING_TOKEN` as a bearer token. Re-read the file for runs longer than `expirationSeconds`:
@@ -656,6 +660,8 @@ containers (a database proxy sidecar, say) of the tracking server.
   configuration decides, wherever `MLFLOW_ENABLE_WORKSPACES` comes from (`config.data`, `env`, a secret, a cloud secret store).
 - **Failure:** the job fails when the cleanup or the sweep reports anything it could not delete; see the job's log (one JSON
   document per command). The sweep refuses to delete when the tracking store reads from a replica.
+- **Storage:** the job pod can run on any node, so the artifact destination must be an object store or a
+  ReadWriteMany volume; a ReadWriteOnce volume attached to the server's node is not supported.
 - Needs an image with mlflow-oidc-auth 11.7.0 or later. The chart refuses to render when `image.tag` names an older plugin
   in the chart's own form (`<mlflow>-<plugin>-<date>`); any other tag (`<plugin>`, `latest`, a mirror's own tag) is not judged.
 - The job's pods have their own labels, so the tracking server's Service never routes traffic to them.
