@@ -63,24 +63,53 @@ jobs:
             echo "major=$([ -n "$latest" ] && [ "${plugin%%.*}" != "${current_app%%.*}" ] && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Skip if a pull request is already open for this version
+      # A pull request for this version, in any state, means there is nothing to do: a closed one was
+      # closed on purpose and is not reopened every night. A branch with no pull request at all is
+      # left by a run that pushed it but could not open the pull request (for example before
+      # "Allow GitHub Actions to create and approve pull requests" was enabled): open it now.
+      - name: Decide whether to bump, open a pull request for a pushed branch, or do nothing
         id: branch
         if: steps.versions.outputs.newer == 'true'
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           LATEST: ${{ steps.versions.outputs.latest }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
         run: |
+          set -eo pipefail
           branch="chore/${CHART}-image-${LATEST}"
           echo "name=${branch}" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+          # An API failure must neither abort the job without a word nor be read as "no pull request":
+          # retry once, then skip this night with a visible warning.
+          if ! prs=$(gh pr list --head "$branch" --state all --json number --jq length 2>/dev/null) \
+            && ! { sleep 15; prs=$(gh pr list --head "$branch" --state all --json number --jq length); }; then
+            echo "::warning title=Version bump skipped::Could not list the pull requests for ${branch}; the next run retries."
+            echo "state=unknown" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$prs" != "0" ]; then
+            echo "state=has-pr" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            # Only a branch cut from the current main is proposed as is: an older one would carry a stale
+            # Chart.yaml and values.yaml. Leave it, with a warning, rather than open a pull request for it.
+            compare="repos/${GITHUB_REPOSITORY}/compare/${DEFAULT_BRANCH}...${branch}"
+            if ! behind=$(gh api "$compare" --jq .behind_by 2>/dev/null) \
+              && ! { sleep 15; behind=$(gh api "$compare" --jq .behind_by); }; then
+              echo "::warning title=Version bump skipped::Could not compare ${branch} with ${DEFAULT_BRANCH}; the next run retries."
+              echo "state=unknown" >> "$GITHUB_OUTPUT"
+            elif [ "$behind" = "0" ]; then
+              echo "state=branch-only" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning title=Stale bump branch::${branch} is ${behind} commit(s) behind ${DEFAULT_BRANCH}. Delete it and the next run recreates the bump on ${DEFAULT_BRANCH}."
+              echo "state=stale" >> "$GITHUB_OUTPUT"
+            fi
           else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "state=new" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Bump the chart
         id: bump
-        if: steps.versions.outputs.newer == 'true' && steps.branch.outputs.exists == 'false'
+        if: steps.versions.outputs.newer == 'true' && steps.branch.outputs.state == 'new'
         shell: bash
         env:
           LATEST: ${{ steps.versions.outputs.latest }}
@@ -92,16 +121,35 @@ jobs:
           fi
           helm lint "$CHART_DIR"
 
+      # A branch an earlier run pushed: check its chart in this run too, so the pull request body's
+      # "checked in the workflow run" holds for it as well.
+      - name: Check the pushed branch's chart
+        id: pushed
+        if: steps.versions.outputs.newer == 'true' && steps.branch.outputs.state == 'branch-only'
+        shell: bash
+        env:
+          BRANCH: ${{ steps.branch.outputs.name }}
+        run: |
+          set -eo pipefail
+          # The branch as pushed, the whole tree: what the pull request will propose, not a mix with main.
+          git fetch --depth 1 origin "$BRANCH"
+          git checkout --detach FETCH_HEAD
+          echo "chart_version=$(awk '/^version:/ {print $2; exit}' "${CHART_DIR}/Chart.yaml")" >> "$GITHUB_OUTPUT"
+          if ! (cd "$CHART_DIR" && helm dependency build >/dev/null 2>&1); then
+            (cd "$CHART_DIR" && helm dependency update >/dev/null)
+          fi
+          helm lint "$CHART_DIR"
+
       # Pull requests opened with GITHUB_TOKEN do not start other workflows, so validate.yml will
       # not run on this one: run its checks here instead.
       - name: Check the default image exists
-        if: steps.bump.outcome == 'success'
+        if: steps.bump.outcome == 'success' || steps.pushed.outcome == 'success'
         uses: ./.github/actions/check-images
         with:
           charts_json: '[{"name":"mlflow-tracking-server","path":"charts/mlflow-tracking-server"}]'
 
       - name: Open a pull request
-        if: steps.bump.outcome == 'success'
+        if: steps.bump.outcome == 'success' || steps.pushed.outcome == 'success'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,15 +157,18 @@ jobs:
           CURRENT: ${{ steps.versions.outputs.current_tag }}
           MAJOR: ${{ steps.versions.outputs.major }}
           BRANCH: ${{ steps.branch.outputs.name }}
-          CHART_VERSION: ${{ steps.bump.outputs.chart_version }}
+          CHART_VERSION: ${{ steps.bump.outputs.chart_version || steps.pushed.outputs.chart_version }}
+          STATE: ${{ steps.branch.outputs.state }}
         run: |
           set -eo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$BRANCH"
-          git add "$CHART_DIR"
-          git commit -m "feat: update ${CHART} chart to v${CHART_VERSION} for image ${LATEST}"
-          git push origin "$BRANCH"
+          if [ "$STATE" != "branch-only" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$BRANCH"
+            git add "$CHART_DIR"
+            git commit -m "feat: update ${CHART} chart to v${CHART_VERSION} for image ${LATEST}"
+            git push origin "$BRANCH"
+          fi
           note="A new build or a patch or minor plugin release: no chart changes are expected. Check the MLflow version in the tag: a new MLflow minor can need a database migration (mlflow db upgrade)."
           if [ "$MAJOR" = "true" ]; then
             note="**A new plugin major version (image ${CURRENT} to ${LATEST}).** It can have breaking changes: read the plugin's release notes and upgrade checklist, update the chart (values, README upgrade notes, the changes annotation) as needed, and only then merge."

@@ -3,8 +3,8 @@ name: mlflow-tracking-server
 description: A Helm chart for MlFlow Tracking Server
 icon: https://raw.githubusercontent.com/mlflow-oidc/mlflow-oidc-auth/refs/heads/main/web-react/public/favicon.svg
 type: application
-version: 4.1.0
-appVersion: "9.0.2"
+version: 5.0.0
+appVersion: "11.5.1"
 home: https://github.com/mlflow-oidc/helm
 sources:
   - https://github.com/mlflow-oidc/helm
@@ -19,9 +19,9 @@ dependencies:
     version: 2.4.0
 annotations:
   artifacthub.io/changes: |
-    - kind: added
-      description: Pod seccompProfile and an opt-in container security context (containerSecurityContext), enough for the Restricted Pod Security Standard
-    - kind: added
-      description: initContainers, including Kubernetes native sidecars (restartPolicy Always), e.g. a Cloud SQL Auth Proxy
-    - kind: added
-      description: dbUpgrade.enabled runs mlflow db upgrade in an init container before the tracking server starts
+    - kind: changed
+      description: Default to mlflow-oidc-auth 11.5.1 and MLflow 3.18.0, image 3.18.0-11.5.1-20261206
+    - kind: changed
+      description: "Breaking (mlflow-oidc-auth 11.0): prompt calls are authorized with prompt patterns, not registered-model patterns. See Upgrading in the README"
+    - kind: changed
+      description: "MLflow 3.16.1 to 3.18.0 can need a database schema migration: enable dbUpgrade or run mlflow db upgrade before rolling out"
