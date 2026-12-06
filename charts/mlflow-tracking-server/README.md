@@ -588,8 +588,8 @@ kubernetesAuth:
   namespaceAllowlist: [ml-training, ml-batch]
 ```
 
-- **Who gets in:** a service account from a namespace on `namespaceAllowlist`. The list is checked on every request, so
-  removing a namespace revokes it. It becomes `<name>.<namespace>@serviceaccount.cluster.local`, in group
+- **Who gets in:** a service account from a namespace on `namespaceAllowlist`. The list is checked on every request; a change to
+  it (or to `authProviders`) rolls the tracking server's pods, so removing a namespace revokes it once they restart. It becomes `<name>.<namespace>@serviceaccount.cluster.local`, in group
   `k8s:<namespace>`, and is **never an administrator**. Grant permissions to the `k8s:<namespace>` group (or to the
   account) in the MLflow permissions UI or API.
 - **Keys:** `keys.mode: inCluster` (default) fetches the cluster's signing keys with the tracking server's own token and
@@ -652,8 +652,8 @@ containers (a database proxy sidecar, say) of the tracking server.
 - **No token, no admin account:** the commands run in-process with the database and artifact-store credentials the server
   already has. Nothing is sent over HTTP, and there is no MLflow credential to issue, store or rotate. Whoever can read the
   server's secrets could already do this.
-- **Workspaces:** when the server has `MLFLOW_ENABLE_WORKSPACES=true`, every workspace is cleaned (`--all-workspaces`). The job reads it
-  at run time, wherever it is set: `config.data`, `env`, `secretRefs`, the external secret, or a mounted secret file.
+- **Workspaces:** with workspaces on, every workspace is cleaned. The job always passes `--all-workspaces` and the plugin's own
+  configuration decides, wherever `MLFLOW_ENABLE_WORKSPACES` comes from (`config.data`, `env`, a secret, a cloud secret store).
 - **Failure:** the job fails when the cleanup or the sweep reports anything it could not delete; see the job's log (one JSON
   document per command). The sweep refuses to delete when the tracking store reads from a replica.
 - Needs an image with mlflow-oidc-auth 11.7.0 or later. The chart refuses to render when `image.tag` names an older plugin

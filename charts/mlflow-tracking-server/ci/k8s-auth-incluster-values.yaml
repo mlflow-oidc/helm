@@ -10,5 +10,6 @@ authProviders:
     audience: mlflow
 kubernetesAuth:
   enabled: true
+  audience: mlflow-api
   issuer: https://kubernetes.default.svc.cluster.local
   namespaceAllowlist: [team-a]

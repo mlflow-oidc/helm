@@ -14,9 +14,18 @@
   secretRefs, health checks, resources, security contexts, initContainers, volumeMounts,
   volumes). Lists rendered here replace the library's, so each one carries everything it needs.
 */ -}}
-{{- if or $secrets.externalSecretName $dbUpgrade.enabled }}
+{{- /* The registry reaches the pods through envFrom, which a ConfigMap change does not restart: roll
+       the pods when it changes, so removing a namespace from kubernetesAuth.namespaceAllowlist takes effect. */ -}}
+{{- $authProviders := include "application.authProviders" . -}}
+{{- if or $secrets.externalSecretName $dbUpgrade.enabled $authProviders }}
 spec:
   template:
+    {{- if $authProviders }}
+    metadata:
+      annotations:
+        checksum/auth-providers: {{ $authProviders | sha256sum | trunc 63 | quote }}
+    {{- end }}
+    {{- if or $secrets.externalSecretName $dbUpgrade.enabled }}
     spec:
       {{- if $dbUpgrade.enabled }}
       initContainers:
@@ -94,5 +103,6 @@ spec:
         {{- end }}
       {{- end }}
       {{- end }}
+    {{- end }}
 {{- end }}
 {{- end -}}

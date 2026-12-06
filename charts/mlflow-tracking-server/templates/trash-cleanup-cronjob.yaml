@@ -3,6 +3,8 @@
   configuration and secrets as the tracking server, no HTTP call and no token. Unlike `mlflow gc`,
   it also removes the permission rows of the experiments it deletes, then sweeps any left by
   earlier deletions. Needs mlflow-oidc-auth 11.7.0 or later (the `mlflow-oidc-auth` command).
+  --all-workspaces is always passed: with workspaces off it is the single unscoped cleanup, so the
+  plugin's own configuration (wherever MLFLOW_ENABLE_WORKSPACES comes from) decides the scope.
 */ -}}
 {{- $tc := default (dict) .Values.trashCleanup -}}
 {{- if $tc.enabled }}
@@ -55,13 +57,6 @@ spec:
             helm.sh/chart: {{ template "common.chartref" . }}
         spec:
           restartPolicy: Never
-          {{- /* The tracking server's node placement, so the job runs where the server may run. */}}
-          {{- with .Values.nodeAffinity }}
-          affinity:
-            nodeAffinity:
-              {{- toYaml . | nindent 14 }}
-          {{- end }}
-          {{- include "common.tolerations" . | nindent 10 }}
           serviceAccountName: {{ template "common.serviceAccountName" . }}
           {{- include "common.security.context" . | nindent 10 }}
           {{- if $image.pullSecretsEnabled }}
@@ -85,14 +80,7 @@ spec:
                 - -c
                 - |
                   rc=0
-                  # Workspaces as the server sees them: from the environment (config.data, env, secretRefs,
-                  # the external secret) or a mounted secret file (secrets.mountAsFiles).
-                  ws="${MLFLOW_ENABLE_WORKSPACES:-}"
-                  f="${CONFIG_K8S_SECRETS_PATH:-/nonexistent}/MLFLOW_ENABLE_WORKSPACES"
-                  if [ -z "$ws" ] && [ -r "$f" ]; then ws=$(cat "$f"); fi
-                  scope=""
-                  if [ "$(printf '%s' "$ws" | tr '[:upper:]' '[:lower:]')" = "true" ]; then scope="--all-workspaces"; fi
-                  mlflow-oidc-auth trash cleanup --older-than {{ default "30d" $tc.olderThan | quote }} $scope || rc=$?
+                  mlflow-oidc-auth trash cleanup --older-than {{ default "30d" $tc.olderThan | quote }} --all-workspaces || rc=$?
                   {{- if not (and (hasKey $tc "sweepPermissions") (eq (toString $tc.sweepPermissions) "false")) }}
                   mlflow-oidc-auth trash sweep-permissions --apply || { r=$?; [ "$rc" -eq 0 ] && rc=$r; }
                   {{- end }}

@@ -24,4 +24,4 @@ annotations:
     - kind: added
       description: authProviders renders the identity provider registry (AUTH_PROVIDERS)
     - kind: added
-      description: trashCleanup schedules the plugin's in-process trash cleanup and permission sweep, instead of mlflow gc
+      description: trashCleanup schedules the plugin's in-process trash cleanup and permission sweep, instead of mlflow gc (needs mlflow-oidc-auth 11.7.0+)
