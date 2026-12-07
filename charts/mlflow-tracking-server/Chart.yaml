@@ -3,8 +3,8 @@ name: mlflow-tracking-server
 description: A Helm chart for MlFlow Tracking Server
 icon: https://raw.githubusercontent.com/mlflow-oidc/mlflow-oidc-auth/refs/heads/main/web-react/public/favicon.svg
 type: application
-version: 5.1.0
-appVersion: "11.7.0"
+version: 5.1.1
+appVersion: "11.7.1"
 home: https://github.com/mlflow-oidc/helm
 sources:
   - https://github.com/mlflow-oidc/helm
@@ -20,14 +20,4 @@ dependencies:
 annotations:
   artifacthub.io/changes: |
     - kind: changed
-      description: Default to mlflow-oidc-auth 11.7.0 and MLflow 3.18.0, image 3.18.0-11.7.0-20261206
-    - kind: changed
-      description: "Breaking (mlflow-oidc-auth 11.0): prompt calls are authorized with prompt patterns, not registered-model patterns. See Upgrading in the README"
-    - kind: changed
-      description: "MLflow 3.16.1 to 3.18.0 can need a database schema migration: enable dbUpgrade or run mlflow db upgrade before rolling out"
-    - kind: added
-      description: kubernetesAuth lets pods authenticate with their projected service-account token (a k8s provider in AUTH_PROVIDERS, with an optional issuer-discovery ClusterRoleBinding)
-    - kind: added
-      description: authProviders renders the identity provider registry (AUTH_PROVIDERS)
-    - kind: added
-      description: trashCleanup schedules the plugin's in-process trash cleanup and permission sweep, instead of mlflow gc
+      description: Default to mlflow-oidc-auth 11.7.1, image 3.18.0-11.7.1-20261207
